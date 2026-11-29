@@ -159,7 +159,7 @@ object ByokAiClient {
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        client.newCall(request).execute().use { resp ->
+        return client.newCall(request).execute().use { resp ->
             val rawBody = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 // Auto-retry once without vendor-specific thinking fields if endpoint returns 400
@@ -306,7 +306,7 @@ object ByokAiClient {
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        client.newCall(request).execute().use { resp ->
+        return client.newCall(request).execute().use { resp ->
             val rawBody = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Anthropic 請求失敗 (HTTP ${resp.code}): ${rawBody.take(280)}")

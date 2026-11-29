@@ -68,10 +68,9 @@ object HiddenWeChatEngine {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = true
             }
-            CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-                setAcceptThirdPartyCookies(this@apply, true)
-            }
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(this, true)
             addJavascriptInterface(WeChatJsBridge(), "WusperWeChatBridge")
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
