@@ -77,6 +77,7 @@ import com.wusper.wechathelper.model.AiConfig
 import com.wusper.wechathelper.model.HiddenEngineState
 import com.wusper.wechathelper.model.ProviderCatalog
 import com.wusper.wechathelper.model.ReasoningEffort
+import com.wusper.wechathelper.ui.components.ConfirmActionDialog
 import com.wusper.wechathelper.ui.components.FlatStreamlinedCard
 import com.wusper.wechathelper.ui.components.SectionHeaderRow
 import com.wusper.wechathelper.ui.components.StatusBadgePill
@@ -116,6 +117,7 @@ fun SettingsTab(
     val context = LocalContext.current
     var showApiKey by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
     var maxTokensText by remember(config.maxTokens) { mutableStateOf(config.maxTokens.toString()) }
     val currentPreset = remember(config.providerId) { ProviderCatalog.findById(config.providerId) }
 
@@ -131,6 +133,19 @@ fun SettingsTab(
         )
     }
 
+    if (showClearConfirm) {
+        ConfirmActionDialog(
+            title = "清空本機訊息庫",
+            message = "確定要刪除所有已收集的來源與聊天訊息嗎？此操作無法復原。",
+            confirmLabel = "確定清空",
+            onConfirm = {
+                showClearConfirm = false
+                onClearAllMessages()
+            },
+            onDismiss = { showClearConfirm = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -140,7 +155,14 @@ fun SettingsTab(
         item {
             SectionHeaderRow(
                 title = "背景微信收集引擎",
-                icon = Icons.Outlined.DesktopWindows
+                icon = Icons.Outlined.DesktopWindows,
+                trailing = {
+                    StatusBadgePill(
+                        text = hiddenState.label,
+                        icon = Icons.Outlined.DesktopWindows,
+                        active = hiddenState == HiddenEngineState.CONNECTED
+                    )
+                }
             )
             Spacer(modifier = Modifier.height(6.dp))
             FlatStreamlinedCard {
@@ -225,7 +247,7 @@ fun SettingsTab(
                         Column {
                             Text("背景常駐保活服務", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "以低干擾通知維持背景穩定抓取",
+                                "以低干擾通知即時顯示未讀數並維持背景抓取",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -351,7 +373,7 @@ fun SettingsTab(
             )
             Spacer(modifier = Modifier.height(6.dp))
             FlatStreamlinedCard {
-                Text("Max Tokens（預設拉高，確保長群聊匯報不截斷）", style = MaterialTheme.typography.labelLarge)
+                Text("Max Tokens（預設拉高，超限自動降級重試）", style = MaterialTheme.typography.labelLarge)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier
@@ -391,7 +413,6 @@ fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Independent Deep Thinking Toggle (separate from Reasoning Effort!)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = StreamlinedFieldShape,
@@ -413,7 +434,7 @@ fun SettingsTab(
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "與下方「思考強度」完全分開。開啟後對 DeepSeek / Qwen / GLM / Claude / OpenRouter 獨立下達關閉深度思考參數，並自動過濾 <think> 標籤。",
+                                text = "與下方「思考強度」完全分開。開啟後依供應商原生協議關閉深度思考並自動過濾 <think> 標籤。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -531,7 +552,7 @@ fun SettingsTab(
                 StreamlinedOutlineButton(
                     text = "清空所有本機收集的訊息",
                     icon = Icons.Outlined.DeleteSweep,
-                    onClick = onClearAllMessages,
+                    onClick = { showClearConfirm = true },
                     modifier = Modifier.fillMaxWidth()
                 )
             }

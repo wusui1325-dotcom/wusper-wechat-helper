@@ -13,12 +13,22 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.wusper.wechathelper.MainActivity
 import com.wusper.wechathelper.WusperWeChatApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class CollectorForegroundService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        observeUnreadUpdates()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -30,7 +40,24 @@ class CollectorForegroundService : Service() {
         return START_STICKY
     }
 
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun observeUnreadUpdates() {
+        serviceScope.launch {
+            WusperWeChatApp.instance.database.changeTick.collectLatest {
+                val unread = WusperWeChatApp.instance.database.getTotalUnreadCount()
+                withContext(Dispatchers.Main) {
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm?.notify(NOTIFICATION_ID, buildNotification(unread))
+                }
+            }
+        }
+    }
 
     private fun buildNotification(unreadCount: Int): Notification {
         val launchIntent = Intent(this, MainActivity::class.java)

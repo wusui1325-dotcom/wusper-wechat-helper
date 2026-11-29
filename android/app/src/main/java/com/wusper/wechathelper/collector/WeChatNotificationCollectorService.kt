@@ -3,7 +3,6 @@ package com.wusper.wechathelper.collector
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
-import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -17,7 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 系統通知層全自動微信收集服務（com.tencent.mm）。
- * 零封號風險，支援群組與私訊自動解析與去重，與隱形桌面版引擎雙軌互補。
+ * - 完整遍歷 Android MessagingStyle 所有歷史未讀條目，避免群聊刷屏漏抓。
+ * - 自動清理微信群名尾綴「(3條新消息) / (5)」，避免同一群組被拆成多個重複來源。
  */
 class WeChatNotificationCollectorService : NotificationListenerService() {
 
@@ -37,25 +37,29 @@ class WeChatNotificationCollectorService : NotificationListenerService() {
 
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
-        val timestamp = if (sbn.postTime > 0) sbn.postTime else System.currentTimeMillis()
+        val postTs = if (sbn.postTime > 0) sbn.postTime else System.currentTimeMillis()
 
-        // 1. Prefer Android MessagingStyle if available
+        // 1. Prefer Android MessagingStyle and iterate ALL messages so rapid bursts are never lost
         val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
         if (messagingStyle != null && messagingStyle.messages.isNotEmpty()) {
-            val convTitle = messagingStyle.conversationTitle?.toString()?.trim().orEmpty()
-            val isGroup = messagingStyle.isGroupConversation || convTitle.isNotEmpty()
-            val lastMsg = messagingStyle.messages.last()
-            val sender = lastMsg.person?.name?.toString()?.trim().orEmpty()
-            val text = lastMsg.text?.toString()?.trim().orEmpty()
-            if (text.isNotEmpty() && !isSystemNoise(text)) {
-                val sourceName = convTitle.ifEmpty { sender.ifEmpty { "微信聯絡人" } }
+            val rawConvTitle = messagingStyle.conversationTitle?.toString()?.trim().orEmpty()
+            val cleanConvTitle = normalizeWeChatTitle(rawConvTitle)
+            val isGroup = messagingStyle.isGroupConversation || cleanConvTitle.isNotEmpty()
+            var anySaved = false
+            for (msg in messagingStyle.messages) {
+                val sender = msg.person?.name?.toString()?.trim().orEmpty()
+                val text = cleanLeadingCountPrefix(msg.text?.toString()?.trim().orEmpty())
+                if (text.isEmpty() || isSystemNoise(text)) continue
+                val sourceName = cleanConvTitle.ifEmpty { normalizeWeChatTitle(sender).ifEmpty { "微信聯絡人" } }
                 val finalSender = sender.ifEmpty { sourceName }
-                saveCaptured(sourceName, isGroup, finalSender, text, lastMsg.timestamp.takeIf { it > 0 } ?: timestamp)
-                return
+                val ts = msg.timestamp.takeIf { it > 0 } ?: postTs
+                saveCaptured(sourceName, isGroup, finalSender, text, ts)
+                anySaved = true
             }
+            if (anySaved) return
         }
 
-        // 2. Fallback to standard title + text parsing
+        // 2. Fallback to standard EXTRA_TITLE + EXTRA_BIG_TEXT / EXTRA_TEXT
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val rawText = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
@@ -63,9 +67,11 @@ class WeChatNotificationCollectorService : NotificationListenerService() {
         if (rawTitle.isEmpty() || rawText.isEmpty()) return
         if (isSystemNoise(rawTitle) || isSystemNoise(rawText)) return
 
-        // Strip leading "[3條] " or "[3条] " count prefixes WeChat adds
-        val cleanText = rawText.replace(Regex("^\\[\\d+[條条]\\]\\s*"), "").trim()
-        val cleanTitle = rawTitle.replace(Regex("\\s*\\(\\d+\\)$"), "").trim()
+        val cleanTitle = normalizeWeChatTitle(rawTitle)
+        if (cleanTitle.isEmpty() || isSummaryAggregateTitle(cleanTitle)) return
+
+        val cleanText = cleanLeadingCountPrefix(rawText)
+        if (cleanText.isEmpty() || isSystemNoise(cleanText)) return
 
         // Detect "Sender: Message" pattern typical in WeChat group notifications
         val colonMatch = Regex("^([^:：\\n]{1,32})[:：]\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(cleanText)
@@ -83,7 +89,7 @@ class WeChatNotificationCollectorService : NotificationListenerService() {
             content = cleanText
         }
 
-        saveCaptured(cleanTitle, isGroup, senderName, content, timestamp)
+        saveCaptured(cleanTitle, isGroup, senderName, content, postTs)
     }
 
     private fun saveCaptured(
@@ -107,15 +113,40 @@ class WeChatNotificationCollectorService : NotificationListenerService() {
         }
     }
 
+    /**
+     * 清除微信通知標題中常見的計數尾綴，例如：
+     * "研發群 (3)"、"研發群（12條新消息）"、"研發群 (5条)" -> "研發群"
+     */
+    private fun normalizeWeChatTitle(raw: String): String {
+        return raw
+            .replace(Regex("\\s*[（(]\\d+([條条](新)?(消|訊)息)?[）)]$"), "")
+            .trim()
+    }
+
+    private fun cleanLeadingCountPrefix(raw: String): String {
+        return raw
+            .replace(Regex("^\\[\\d+[條条]\\]\\s*"), "")
+            .replace(Regex("^\\[有人@我\\]\\s*"), "@我 ")
+            .trim()
+    }
+
+    private fun isSummaryAggregateTitle(title: String): Boolean {
+        val lowered = title.lowercase()
+        return lowered == "微信" || lowered == "wechat"
+    }
+
     private fun isSystemNoise(text: String): Boolean {
         val lowered = text.lowercase()
         return lowered.contains("正在運行") ||
             lowered.contains("正在运行") ||
             lowered.contains("收到一條新消息") ||
             lowered.contains("收到一条新消息") ||
+            lowered.contains("收到1條消息") ||
             lowered.contains("wechat is running") ||
             lowered.contains("語音通話") ||
-            lowered.contains("语音通话")
+            lowered.contains("语音通话") ||
+            lowered.contains("視訊通話") ||
+            lowered.contains("视频通话")
     }
 
     companion object {

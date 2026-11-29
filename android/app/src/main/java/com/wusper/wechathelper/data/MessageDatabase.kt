@@ -22,7 +22,7 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
     val changeTick: StateFlow<Long> = _changeTick.asStateFlow()
 
     private fun notifyChanged() {
-        _changeTick.value = System.currentTimeMillis()
+        _changeTick.value = System.nanoTime()
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -67,14 +67,21 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
                 markdown_content TEXT NOT NULL,
                 thinking_content TEXT NOT NULL DEFAULT '',
                 message_count INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Forward-compatible migrations
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE reports ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0")
+            } catch (_: Exception) {
+                // Column already exists
+            }
+        }
     }
 
     @Synchronized
@@ -85,7 +92,8 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
         senderName: String,
         content: String,
         timestamp: Long = System.currentTimeMillis(),
-        channel: CollectorChannel
+        channel: CollectorChannel,
+        externalMsgId: String? = null
     ): Boolean {
         val cleanContent = content.trim()
         val cleanSourceName = sourceName.trim().ifEmpty { "未命名來源" }
@@ -95,9 +103,14 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
         val normalizedSourceId = sourceId.trim().ifEmpty {
             "src_${sha256("${sourceType.code}:$cleanSourceName").take(16)}"
         }
-        // 60-second bucket deduplication across hidden desktop & notification channels
-        val bucket = timestamp / 60_000L
-        val hash = sha256("$cleanSourceName|$cleanSender|$cleanContent|$bucket")
+
+        // Prefer exact WeChat MsgId when available; otherwise 15-second dedup window across channels
+        val hash = if (!externalMsgId.isNullOrBlank()) {
+            sha256("ext:$externalMsgId")
+        } else {
+            val bucket = timestamp / 15_000L
+            sha256("$cleanSourceName|$cleanSender|$cleanContent|$bucket")
+        }
 
         val db = writableDatabase
         db.beginTransaction()
@@ -117,17 +130,29 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
                 return false
             }
 
-            // Preserve existing mute flag if source already exists
+            // Preserve existing mute flag and keep newest timestamp if out-of-order message arrives
             var existingMuted = 0
-            db.rawQuery("SELECT is_muted FROM sources WHERE id = ?", arrayOf(normalizedSourceId)).use { c ->
-                if (c.moveToFirst()) existingMuted = c.getInt(0)
+            var existingTs = 0L
+            var existingPreview = ""
+            db.rawQuery(
+                "SELECT is_muted, last_timestamp, last_preview FROM sources WHERE id = ?",
+                arrayOf(normalizedSourceId)
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    existingMuted = c.getInt(0)
+                    existingTs = c.getLong(1)
+                    existingPreview = c.getString(2)
+                }
             }
 
-            val preview = if (sourceType == SourceType.GROUP && cleanSender != cleanSourceName) {
+            val newPreview = if (sourceType == SourceType.GROUP && cleanSender != cleanSourceName) {
                 "$cleanSender: $cleanContent"
             } else {
                 cleanContent
             }.take(120)
+
+            val finalTs = maxOf(existingTs, timestamp)
+            val finalPreview = if (timestamp >= existingTs || existingPreview.isBlank()) newPreview else existingPreview
 
             val srcValues = ContentValues().apply {
                 put("id", normalizedSourceId)
@@ -135,8 +160,8 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
                 put("type", sourceType.code)
                 put("is_muted", existingMuted)
                 put("channel", channel.code)
-                put("last_preview", preview)
-                put("last_timestamp", timestamp)
+                put("last_preview", finalPreview)
+                put("last_timestamp", finalTs)
             }
             db.insertWithOnConflict("sources", null, srcValues, SQLiteDatabase.CONFLICT_REPLACE)
             db.setTransactionSuccessful()
@@ -297,7 +322,8 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
         promptSummary: String,
         markdownContent: String,
         thinkingContent: String,
-        messageCount: Int
+        messageCount: Int,
+        durationMs: Long = 0L
     ): Long {
         val cv = ContentValues().apply {
             put("scope_type", scopeType)
@@ -309,18 +335,19 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
             put("thinking_content", thinkingContent)
             put("message_count", messageCount)
             put("created_at", System.currentTimeMillis())
+            put("duration_ms", durationMs)
         }
         val id = writableDatabase.insert("reports", null, cv)
         notifyChanged()
         return id
     }
 
-    fun getReports(limit: Int = 50): List<AiReport> {
+    fun getReports(limit: Int = 80): List<AiReport> {
         val list = mutableListOf<AiReport>()
         readableDatabase.rawQuery(
             """
             SELECT id, scope_type, source_id, source_name, model_name, prompt_summary,
-                   markdown_content, thinking_content, message_count, created_at
+                   markdown_content, thinking_content, message_count, created_at, duration_ms
             FROM reports
             ORDER BY created_at DESC
             LIMIT ?
@@ -339,7 +366,8 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
                         markdownContent = c.getString(6),
                         thinkingContent = c.getString(7),
                         messageCount = c.getInt(8),
-                        createdAt = c.getLong(9)
+                        createdAt = c.getLong(9),
+                        durationMs = c.getLong(10)
                     )
                 )
             }
@@ -350,6 +378,12 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
     @Synchronized
     fun deleteReport(id: Long) {
         writableDatabase.delete("reports", "id = ?", arrayOf(id.toString()))
+        notifyChanged()
+    }
+
+    @Synchronized
+    fun clearAllReports() {
+        writableDatabase.delete("reports", null, null)
         notifyChanged()
     }
 
@@ -428,7 +462,7 @@ class MessageDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
 
     companion object {
         private const val DB_NAME = "wusper_wechat_helper.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         private fun sha256(input: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())

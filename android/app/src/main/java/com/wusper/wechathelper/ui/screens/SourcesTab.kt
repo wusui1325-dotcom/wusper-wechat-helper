@@ -3,6 +3,7 @@ package com.wusper.wechathelper.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -28,20 +29,21 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MarkChatUnread
-import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PostAdd
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -63,9 +65,10 @@ import androidx.compose.ui.unit.dp
 import com.wusper.wechathelper.model.AiReport
 import com.wusper.wechathelper.model.ChatMessage
 import com.wusper.wechathelper.model.ChatSource
-import com.wusper.wechathelper.model.CollectorChannel
 import com.wusper.wechathelper.model.SourceType
+import com.wusper.wechathelper.ui.components.ConfirmActionDialog
 import com.wusper.wechathelper.ui.components.FlatStreamlinedCard
+import com.wusper.wechathelper.ui.components.MonochromeMarkdownText
 import com.wusper.wechathelper.ui.components.SectionHeaderRow
 import com.wusper.wechathelper.ui.components.StatusBadgePill
 import com.wusper.wechathelper.ui.components.StreamlinedFieldShape
@@ -96,9 +99,11 @@ fun SourcesTab(
     onSelectSource: (ChatSource?) -> Unit,
     onToggleIncludeRead: (Boolean) -> Unit,
     onAnalyzeSource: (ChatSource, Boolean) -> Unit,
+    onCancelGeneration: () -> Unit,
     onAskSourceFollowUp: (ChatSource, String) -> Unit,
     onMarkSourceRead: (String) -> Unit,
     onToggleMute: (String) -> Unit,
+    onDeleteSource: (String) -> Unit,
     onImportManualChat: (sourceName: String, isGroup: Boolean, rawLines: String) -> Unit,
     onSeedDemo: () -> Unit
 ) {
@@ -113,8 +118,13 @@ fun SourcesTab(
             onBack = { onSelectSource(null) },
             onToggleIncludeRead = onToggleIncludeRead,
             onAnalyze = { onAnalyzeSource(selectedSource, includeReadContext) },
+            onCancelGeneration = onCancelGeneration,
             onAskFollowUp = { q -> onAskSourceFollowUp(selectedSource, q) },
-            onMarkRead = { onMarkSourceRead(selectedSource.id) }
+            onMarkRead = { onMarkSourceRead(selectedSource.id) },
+            onDeleteSource = {
+                onDeleteSource(selectedSource.id)
+                onSelectSource(null)
+            }
         )
         return
     }
@@ -314,12 +324,28 @@ private fun SourceDeepDiveView(
     onBack: () -> Unit,
     onToggleIncludeRead: (Boolean) -> Unit,
     onAnalyze: () -> Unit,
+    onCancelGeneration: () -> Unit,
     onAskFollowUp: (String) -> Unit,
-    onMarkRead: () -> Unit
+    onMarkRead: () -> Unit,
+    onDeleteSource: () -> Unit
 ) {
     val context = LocalContext.current
     var followUp by remember { mutableStateOf("") }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+
+    if (showDeleteConfirm) {
+        ConfirmActionDialog(
+            title = "刪除此來源紀錄",
+            message = "確定要刪除「${source.name}」及其所有本機訊息嗎？",
+            confirmLabel = "確定刪除",
+            onConfirm = {
+                showDeleteConfirm = false
+                onDeleteSource()
+            },
+            onDismiss = { showDeleteConfirm = false }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -329,19 +355,27 @@ private fun SourceDeepDiveView(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StreamlinedOutlineButton(
-                    text = "返回列表",
+                    text = "返回",
                     icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                    onClick = onBack
+                    onClick = onBack,
+                    modifier = Modifier.weight(1f)
                 )
                 StreamlinedOutlineButton(
-                    text = "標記此群已讀",
+                    text = "標記已讀",
                     icon = Icons.Outlined.DoneAll,
                     onClick = onMarkRead,
-                    enabled = source.unreadCount > 0
+                    enabled = source.unreadCount > 0,
+                    modifier = Modifier.weight(1.2f)
+                )
+                StreamlinedOutlineButton(
+                    text = "刪除",
+                    icon = Icons.Outlined.DeleteOutline,
+                    onClick = { showDeleteConfirm = true },
+                    modifier = Modifier.weight(0.9f)
                 )
             }
         }
@@ -380,14 +414,34 @@ private fun SourceDeepDiveView(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                StreamlinedPrimaryButton(
-                    text = if (isGenerating) "AI 正在詳解此群…" else "AI 詳解此來源未讀訊息",
-                    icon = Icons.Outlined.AutoAwesome,
-                    onClick = onAnalyze,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = messages.isNotEmpty(),
-                    loading = isGenerating
-                )
+                if (isGenerating) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StreamlinedPrimaryButton(
+                            text = "AI 正在詳解此群…",
+                            icon = Icons.Outlined.AutoAwesome,
+                            onClick = {},
+                            modifier = Modifier.weight(1.4f),
+                            loading = true
+                        )
+                        StreamlinedOutlineButton(
+                            text = "停止",
+                            icon = Icons.Outlined.StopCircle,
+                            onClick = onCancelGeneration,
+                            modifier = Modifier.weight(0.7f)
+                        )
+                    }
+                } else {
+                    StreamlinedPrimaryButton(
+                        text = if (includeReadContext) "AI 詳解此來源（含歷史）" else "AI 詳解此來源未讀訊息",
+                        icon = Icons.Outlined.AutoAwesome,
+                        onClick = onAnalyze,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = messages.isNotEmpty()
+                    )
+                }
             }
         }
 
@@ -411,21 +465,10 @@ private fun SourceDeepDiveView(
         if (report != null) {
             item {
                 FlatStreamlinedCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SectionHeaderRow(title = "AI 單群詳解報告", icon = Icons.Outlined.AutoAwesome)
-                    }
+                    SectionHeaderRow(title = "AI 單群詳解報告", icon = Icons.Outlined.AutoAwesome)
                     Spacer(modifier = Modifier.height(6.dp))
-                    SelectionContainer {
-                        Text(
-                            text = report.markdownContent,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    MonochromeMarkdownText(markdown = report.markdownContent)
+                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -454,15 +497,34 @@ private fun SourceDeepDiveView(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    StreamlinedOutlineButton(
-                        text = "複製詳解全文",
-                        icon = Icons.Outlined.ContentCopy,
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Group Deep-Dive", report.markdownContent))
-                            Toast.makeText(context, "已複製群組詳解", Toast.LENGTH_SHORT).show()
-                        }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StreamlinedOutlineButton(
+                            text = "複製全文",
+                            icon = Icons.Outlined.ContentCopy,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Group Deep-Dive", report.markdownContent))
+                                Toast.makeText(context, "已複製群組詳解", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        StreamlinedOutlineButton(
+                            text = "分享報告",
+                            icon = Icons.Outlined.Share,
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, report.sourceName)
+                                    putExtra(Intent.EXTRA_TEXT, report.markdownContent)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "分享群組詳解"))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }

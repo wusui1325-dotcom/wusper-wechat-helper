@@ -13,6 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -22,11 +28,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 val StreamlinedCardShape = RoundedCornerShape(22.dp)
 val StreamlinedPillShape = RoundedCornerShape(999.dp)
@@ -234,5 +248,123 @@ fun SectionHeaderRow(
             )
         }
         trailing?.invoke()
+    }
+}
+
+@Composable
+fun ConfirmActionDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.WarningAmber, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+        },
+        text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            StreamlinedPrimaryButton(
+                text = confirmLabel,
+                icon = Icons.Outlined.Check,
+                onClick = onConfirm
+            )
+        },
+        dismissButton = {
+            StreamlinedOutlineButton(
+                text = "取消",
+                icon = Icons.Outlined.Close,
+                onClick = onDismiss
+            )
+        }
+    )
+}
+
+/**
+ * 輕量黑白 Markdown 渲染元件：自動將標題 (#/##/###)、粗體 (**...**)、行內程式碼 (`...`) 與項目符號轉為俐落排版。
+ */
+@Composable
+fun MonochromeMarkdownText(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE
+) {
+    val styled = remember(markdown) { parseSimpleMarkdown(markdown) }
+    SelectionContainer {
+        Text(
+            text = styled,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier
+        )
+    }
+}
+
+private fun parseSimpleMarkdown(input: String): AnnotatedString = buildAnnotatedString {
+    val lines = input.replace("\r\n", "\n").lines()
+    lines.forEachIndexed { idx, rawLine ->
+        val trimmed = rawLine.trimStart()
+        when {
+            trimmed.startsWith("### ") -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 15.sp)) {
+                    appendInlineMarkdown(trimmed.removePrefix("### ").trim())
+                }
+            }
+            trimmed.startsWith("## ") -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp)) {
+                    appendInlineMarkdown(trimmed.removePrefix("## ").trim())
+                }
+            }
+            trimmed.startsWith("# ") -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 17.sp)) {
+                    appendInlineMarkdown(trimmed.removePrefix("# ").trim())
+                }
+            }
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                append("• ")
+                appendInlineMarkdown(trimmed.substring(2).trim())
+            }
+            else -> {
+                appendInlineMarkdown(rawLine)
+            }
+        }
+        if (idx < lines.lastIndex) append("\n")
+    }
+}
+
+private fun AnnotatedString.Builder.appendInlineMarkdown(line: String) {
+    var i = 0
+    val n = line.length
+    while (i < n) {
+        if (i + 1 < n && line[i] == '*' && line[i + 1] == '*') {
+            val end = line.indexOf("**", i + 2)
+            if (end > i + 2) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                    append(line.substring(i + 2, end))
+                }
+                i = end + 2
+                continue
+            }
+        }
+        if (line[i] == '`') {
+            val end = line.indexOf('`', i + 1)
+            if (end > i + 1) {
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)) {
+                    append(line.substring(i + 1, end))
+                }
+                i = end + 1
+                continue
+            }
+        }
+        append(line[i])
+        i++
     }
 }

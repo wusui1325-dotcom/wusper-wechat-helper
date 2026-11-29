@@ -3,6 +3,7 @@ package com.wusper.wechathelper.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Person
@@ -36,8 +37,9 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -58,6 +60,7 @@ import com.wusper.wechathelper.model.ChatSource
 import com.wusper.wechathelper.model.HiddenEngineState
 import com.wusper.wechathelper.model.SourceType
 import com.wusper.wechathelper.ui.components.FlatStreamlinedCard
+import com.wusper.wechathelper.ui.components.MonochromeMarkdownText
 import com.wusper.wechathelper.ui.components.SectionHeaderRow
 import com.wusper.wechathelper.ui.components.StatusBadgePill
 import com.wusper.wechathelper.ui.components.StreamlinedFieldShape
@@ -79,6 +82,7 @@ fun BriefingTab(
     isGenerating: Boolean,
     errorBanner: String?,
     onSummarizeAllUnread: () -> Unit,
+    onCancelGeneration: () -> Unit,
     onMarkAllRead: () -> Unit,
     onOpenSourceDeepDive: (ChatSource) -> Unit,
     onAskFollowUp: (String) -> Unit,
@@ -97,6 +101,34 @@ fun BriefingTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Quick onboarding nudge if API key is missing
+        if (aiConfig.apiKey.isBlank()) {
+            item {
+                FlatStreamlinedCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("尚未設定 BYOK API Key", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "請先填入 DeepSeek / OpenAI / Gemini / Claude 等金鑰並拉取模型清單。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StreamlinedPrimaryButton(
+                            text = "去設定",
+                            icon = Icons.Outlined.Key,
+                            onClick = onOpenSettings
+                        )
+                    }
+                }
+            }
+        }
+
         // 1. Live Collector Telemetry & Unread Hero Card
         item {
             FlatStreamlinedCard {
@@ -152,14 +184,34 @@ fun BriefingTab(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                StreamlinedPrimaryButton(
-                    text = if (isGenerating) "AI 正在整理未讀匯報…" else "一鍵 AI 總結全部未讀",
-                    icon = Icons.Outlined.AutoAwesome,
-                    onClick = onSummarizeAllUnread,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = totalUnread > 0,
-                    loading = isGenerating
-                )
+                if (isGenerating) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StreamlinedPrimaryButton(
+                            text = "AI 正在整理未讀匯報…",
+                            icon = Icons.Outlined.AutoAwesome,
+                            onClick = {},
+                            modifier = Modifier.weight(1.4f),
+                            loading = true
+                        )
+                        StreamlinedOutlineButton(
+                            text = "停止",
+                            icon = Icons.Outlined.StopCircle,
+                            onClick = onCancelGeneration,
+                            modifier = Modifier.weight(0.7f)
+                        )
+                    }
+                } else {
+                    StreamlinedPrimaryButton(
+                        text = "一鍵 AI 總結全部未讀",
+                        icon = Icons.Outlined.AutoAwesome,
+                        onClick = onSummarizeAllUnread,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = totalUnread > 0
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -287,16 +339,30 @@ fun BriefingTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val durLabel = if (latestReport.durationMs > 0) {
+                                " · ${"%.1f".format(latestReport.durationMs / 1000.0)}s"
+                            } else ""
                             Text(
-                                text = "${latestReport.modelName} · ${latestReport.messageCount} 條訊息 · ${dateFmt.format(Date(latestReport.createdAt))}",
+                                text = "${latestReport.modelName} · ${latestReport.messageCount} 條$durLabel · ${dateFmt.format(Date(latestReport.createdAt))}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StreamlinedOutlineButton(
                             text = "複製",
                             icon = Icons.Outlined.ContentCopy,
-                            onClick = { copyText(context, latestReport.markdownContent) }
+                            onClick = { copyText(context, latestReport.markdownContent) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        StreamlinedOutlineButton(
+                            text = "分享",
+                            icon = Icons.Outlined.Share,
+                            onClick = { shareText(context, latestReport.sourceName, latestReport.markdownContent) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
 
@@ -326,13 +392,7 @@ fun BriefingTab(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    SelectionContainer {
-                        Text(
-                            text = latestReport.markdownContent,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    MonochromeMarkdownText(markdown = latestReport.markdownContent)
 
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
@@ -372,4 +432,13 @@ private fun copyText(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText("Wusper AI Report", text))
     Toast.makeText(context, "已複製匯報內容", Toast.LENGTH_SHORT).show()
+}
+
+private fun shareText(context: Context, subject: String, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, "分享 AI 匯報"))
 }

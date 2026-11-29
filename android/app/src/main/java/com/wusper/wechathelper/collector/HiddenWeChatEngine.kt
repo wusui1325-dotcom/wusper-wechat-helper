@@ -23,9 +23,9 @@ import org.json.JSONObject
 
 /**
  * 內置隱形桌面版微信收集引擎。
- * 正常運行時完全隱藏於背景（對用戶不可見），透過桌面版 UOS/Linux UA 載入網頁桌面版微信，
- * 並注入輕量 Hook 攔截 webwxinit / webwxsync 聯絡人與新訊息，寫入本機 SQLite 資料庫。
- * 僅在用戶主動點擊「掃碼登入」時，才將此 WebView 掛載至彈出視窗顯示 QR Code。
+ * - 常駐掛載於 1dp 透明背景容器，避免 WebView 脫離視窗後被 Chromium 凍結 JS 計時器。
+ * - 同時 Hook XMLHttpRequest 與 window.fetch，攔截 webwxinit / webwxsync，支援 MsgId 精準去重與連結/引用標題解析。
+ * - 自動偵測騰訊網頁版帳號限制並即時提示切換通知層雙軌收集。
  */
 object HiddenWeChatEngine {
 
@@ -130,18 +130,39 @@ object HiddenWeChatEngine {
                 try { WusperWeChatBridge.onStateChanged(st, msg || ""); } catch (e) {}
               }
 
+              function decodeEntities(str) {
+                if (!str) return "";
+                return str
+                  .replace(/&lt;/g, "<")
+                  .replace(/&gt;/g, ">")
+                  .replace(/&amp;/g, "&")
+                  .replace(/&quot;/g, '"')
+                  .replace(/&#39;/g, "'");
+              }
+
               function registerContacts(list) {
                 if (!Array.isArray(list)) return;
                 for (var i = 0; i < list.length; i++) {
                   var c = list[i];
                   if (c && c.UserName) {
                     var label = c.RemarkName || c.NickName || c.UserName;
-                    window.__wusperContacts[c.UserName] = label.replace(/<[^>]+>/g, '');
+                    window.__wusperContacts[c.UserName] = decodeEntities(label).replace(/<[^>]+>/g, '').trim();
                     if (Array.isArray(c.MemberList)) {
                       registerContacts(c.MemberList);
                     }
                   }
                 }
+              }
+
+              function extractReadableContent(raw, msgType) {
+                var text = decodeEntities(raw || "").replace(/<br\s*\/?>/gi, "\n");
+                if (msgType === 49) {
+                  var titleMatch = text.match(/<title>([\s\S]*?)<\/title>/i);
+                  if (titleMatch && titleMatch[1]) {
+                    return "[連結/引用] " + titleMatch[1].replace(/<[^>]+>/g, '').trim();
+                  }
+                }
+                return text.replace(/<[^>]+>/g, '').trim();
               }
 
               function handleSyncJson(text) {
@@ -164,22 +185,28 @@ object HiddenWeChatEngine {
                       var fromId = m.FromUserName || "";
                       var isGroup = fromId.indexOf("@@") === 0;
                       var sourceName = window.__wusperContacts[fromId] || (isGroup ? ("群組 " + fromId.slice(0, 8)) : fromId);
-                      var rawContent = (m.Content || "").replace(/<br\s*\/?>/gi, "\n");
+                      var rawContent = m.Content || "";
                       var senderName = sourceName;
-                      var content = rawContent;
 
                       if (isGroup) {
-                        var sep = rawContent.indexOf(":\n");
+                        var sep = rawContent.indexOf(":<br/>");
+                        var sepLen = 6;
+                        if (sep < 0) {
+                          sep = rawContent.indexOf(":\n");
+                          sepLen = 2;
+                        }
                         if (sep > 0 && sep < 64) {
                           var memberId = rawContent.slice(0, sep);
                           senderName = window.__wusperContacts[memberId] || memberId;
-                          content = rawContent.slice(sep + 2);
+                          rawContent = rawContent.slice(sep + sepLen);
                         }
                       }
-                      content = content.replace(/<[^>]+>/g, '').trim();
+
+                      var content = extractReadableContent(rawContent, m.MsgType);
                       if (!content) continue;
 
                       WusperWeChatBridge.onMessageCaptured(JSON.stringify({
+                        msgId: String(m.NewMsgId || m.MsgId || ""),
                         sourceId: fromId,
                         sourceName: sourceName,
                         isGroup: isGroup,
@@ -192,6 +219,14 @@ object HiddenWeChatEngine {
                 } catch (e) {}
               }
 
+              function isSyncUrl(u) {
+                return u.indexOf("webwxsync") >= 0 ||
+                  u.indexOf("webwxinit") >= 0 ||
+                  u.indexOf("webwxgetcontact") >= 0 ||
+                  u.indexOf("webwxbatchgetcontact") >= 0;
+              }
+
+              // Hook XMLHttpRequest
               var origOpen = XMLHttpRequest.prototype.open;
               var origSend = XMLHttpRequest.prototype.send;
               XMLHttpRequest.prototype.open = function(method, url) {
@@ -201,17 +236,35 @@ object HiddenWeChatEngine {
               XMLHttpRequest.prototype.send = function() {
                 this.addEventListener("load", function() {
                   var u = this.__wusperUrl || "";
-                  if (u.indexOf("webwxsync") >= 0 || u.indexOf("webwxinit") >= 0 || u.indexOf("webwxgetcontact") >= 0 || u.indexOf("webwxbatchgetcontact") >= 0) {
+                  if (isSyncUrl(u)) {
                     handleSyncJson(this.responseText || "");
                   }
                 });
                 return origSend.apply(this, arguments);
               };
 
-              // Periodically detect QR login state vs logged-in chat panel
+              // Hook window.fetch
+              if (typeof window.fetch === "function") {
+                var origFetch = window.fetch;
+                window.fetch = function(input, init) {
+                  var url = (typeof input === "string") ? input : (input && input.url ? input.url : "");
+                  return origFetch.apply(this, arguments).then(function(resp) {
+                    try {
+                      if (isSyncUrl(String(url))) {
+                        resp.clone().text().then(handleSyncJson).catch(function() {});
+                      }
+                    } catch (e) {}
+                    return resp;
+                  });
+                };
+              }
+
+              // Periodically detect QR / Connected / Tencent Restriction state
               setInterval(function() {
                 var bodyText = (document.body && document.body.innerText) || "";
-                if (document.querySelector(".chat_list") || document.querySelector("#J_NavChatScrollBody")) {
+                if (bodyText.indexOf("為了你的帳號安全") >= 0 || bodyText.indexOf("为了你的帐号安全") >= 0 || bodyText.indexOf("暫時無法登入") >= 0 || bodyText.indexOf("暂无法登录") >= 0) {
+                  reportState("RESTRICTED", "此帳號受騰訊網頁版限制，請使用系統通知收集雙軌替代");
+                } else if (document.querySelector(".chat_list") || document.querySelector("#J_NavChatScrollBody")) {
                   reportState("CONNECTED", "隱形桌面版已連線，背景自動收集中");
                 } else if (document.querySelector(".qrcode img") || bodyText.indexOf("掃") >= 0 || bodyText.indexOf("扫") >= 0) {
                   reportState("WAITING_QR", "等待掃碼登入隱形桌面版微信");
@@ -228,6 +281,7 @@ object HiddenWeChatEngine {
             val mapped = when (stateName) {
                 "CONNECTED" -> HiddenEngineState.CONNECTED
                 "WAITING_QR" -> HiddenEngineState.WAITING_QR
+                "RESTRICTED" -> HiddenEngineState.RESTRICTED
                 "ERROR" -> HiddenEngineState.ERROR
                 else -> HiddenEngineState.LOADING
             }
@@ -241,6 +295,7 @@ object HiddenWeChatEngine {
         fun onMessageCaptured(payloadJson: String) {
             try {
                 val obj = JSONObject(payloadJson)
+                val msgId = obj.optString("msgId", "").ifBlank { null }
                 val sourceId = obj.optString("sourceId", "")
                 val sourceName = obj.optString("sourceName", "微信對話")
                 val isGroup = obj.optBoolean("isGroup", false)
@@ -255,7 +310,8 @@ object HiddenWeChatEngine {
                     senderName = senderName,
                     content = content,
                     timestamp = timestamp,
-                    channel = CollectorChannel.HIDDEN_DESKTOP_WEB
+                    channel = CollectorChannel.HIDDEN_DESKTOP_WEB,
+                    externalMsgId = msgId
                 )
                 if (inserted) {
                     _capturedCount.value = _capturedCount.value + 1
