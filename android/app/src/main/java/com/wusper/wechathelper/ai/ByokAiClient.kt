@@ -68,9 +68,6 @@ object ByokAiClient {
         })
     }
 
-    /**
-     * 自動拉取供應商可用模型清單（相容 OpenAI /v1/models 與 Anthropic /v1/models）。
-     */
     suspend fun fetchModels(config: AiConfig): Result<List<String>> = withContext(Dispatchers.IO) {
         try {
             val base = cleanBaseUrl(config.baseUrl)
@@ -117,12 +114,6 @@ object ByokAiClient {
         }
     }
 
-    /**
-     * 呼叫 BYOK 模型生成摘要或群組詳解。
-     * - 支援即時協程取消（停止生成會立刻中止 HTTP 請求）
-     * - 依供應商原生協議注入「獨立關閉深度思考」與「思考強度」，避免相衝突欄位導致 400
-     * - 若部分模型限制 max_tokens 上限而回傳 400，會自動逐步降級重試（65536 -> 32768 -> 16384 -> 8192）
-     */
     suspend fun generate(
         config: AiConfig,
         systemPrompt: String,
@@ -150,7 +141,8 @@ object ByokAiClient {
                     systemPrompt = finalSystem,
                     userPrompt = userPrompt,
                     maxTokensToUse = config.maxTokens,
-                    includeThinkingControl = true,
+                    includeThinkingToggle = true,
+                    includeReasoningEffort = true,
                     startTime = startTime
                 )
             }
@@ -168,7 +160,8 @@ object ByokAiClient {
         systemPrompt: String,
         userPrompt: String,
         maxTokensToUse: Int,
-        includeThinkingControl: Boolean,
+        includeThinkingToggle: Boolean,
+        includeReasoningEffort: Boolean,
         startTime: Long
     ): AiCompletionResult {
         val url = "$base/chat/completions"
@@ -190,8 +183,14 @@ object ByokAiClient {
                 }
             }
 
-            if (includeThinkingControl) {
-                applyOpenAiThinkingControls(this, config, modelLower, isOpenAiReasoning)
+            // 1) 獨立注入「深度思考開關」（與思考強度完全分開、互不關聯）
+            if (includeThinkingToggle) {
+                applyIndependentThinkingToggle(this, config, modelLower)
+            }
+
+            // 2) 獨立注入「思考強度」（與深度思考開關完全分開、互不關聯）
+            if (includeReasoningEffort) {
+                applyIndependentReasoningEffort(this, config)
             }
 
             put("messages", JSONArray().apply {
@@ -217,7 +216,7 @@ object ByokAiClient {
             val rawBody = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val lowerErr = rawBody.lowercase()
-                // 1) Auto step-down max_tokens if model enforces a lower cap
+                // Auto step-down max_tokens if model enforces a lower cap
                 if (resp.code == 400 && (lowerErr.contains("max_tokens") || lowerErr.contains("max_completion_tokens") || lowerErr.contains("exceed"))) {
                     val nextCap = stepDownMaxTokens(maxTokensToUse)
                     if (nextCap != null) {
@@ -227,20 +226,46 @@ object ByokAiClient {
                             systemPrompt = systemPrompt,
                             userPrompt = userPrompt,
                             maxTokensToUse = nextCap,
-                            includeThinkingControl = includeThinkingControl,
+                            includeThinkingToggle = includeThinkingToggle,
+                            includeReasoningEffort = includeReasoningEffort,
                             startTime = startTime
                         )
                     }
                 }
-                // 2) Auto-retry once without vendor-specific thinking fields if endpoint rejects them
-                if (resp.code == 400 && includeThinkingControl) {
+                // Independently drop only the unsupported field on HTTP 400
+                if (resp.code == 400 && includeReasoningEffort && lowerErr.contains("reasoning_effort")) {
                     return@use executeOpenAiCompat(
                         base = base,
                         config = config,
                         systemPrompt = systemPrompt,
                         userPrompt = userPrompt,
                         maxTokensToUse = maxTokensToUse,
-                        includeThinkingControl = false,
+                        includeThinkingToggle = includeThinkingToggle,
+                        includeReasoningEffort = false,
+                        startTime = startTime
+                    )
+                }
+                if (resp.code == 400 && includeThinkingToggle) {
+                    return@use executeOpenAiCompat(
+                        base = base,
+                        config = config,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        maxTokensToUse = maxTokensToUse,
+                        includeThinkingToggle = false,
+                        includeReasoningEffort = includeReasoningEffort,
+                        startTime = startTime
+                    )
+                }
+                if (resp.code == 400 && includeReasoningEffort) {
+                    return@use executeOpenAiCompat(
+                        base = base,
+                        config = config,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        maxTokensToUse = maxTokensToUse,
+                        includeThinkingToggle = false,
+                        includeReasoningEffort = false,
                         startTime = startTime
                     )
                 }
@@ -279,67 +304,51 @@ object ByokAiClient {
     }
 
     /**
-     * 依各家供應商官方規格精準注入思考控制參數（避免同時送出衝突欄位）。
+     * 獨立控制「深度思考開關」（與思考強度 reasoning_effort 完全不關聯）。
      */
-    private fun applyOpenAiThinkingControls(
+    private fun applyIndependentThinkingToggle(
         payload: JSONObject,
         config: AiConfig,
-        modelLower: String,
-        isOpenAiReasoning: Boolean
+        modelLower: String
     ) {
         val pid = config.providerId
-        if (config.disableDeepThinking) {
-            when {
-                pid == "deepseek" -> {
-                    payload.put("thinking", JSONObject().put("type", "disabled"))
-                }
-                pid == "siliconflow" || pid == "dashscope" || modelLower.contains("qwen") -> {
-                    payload.put("enable_thinking", false)
-                }
-                pid == "zhipu" || modelLower.contains("glm") -> {
-                    payload.put("thinking", JSONObject().put("type", "disabled"))
-                }
-                pid == "openrouter" -> {
-                    payload.put("reasoning", JSONObject().put("enabled", false))
-                }
-                pid == "gemini" -> {
-                    payload.put("reasoning_effort", "none")
-                }
-                isOpenAiReasoning -> {
-                    payload.put("reasoning_effort", "low")
-                }
-                pid == "custom" -> {
-                    if (modelLower.contains("deepseek") || modelLower.contains("qwen") || modelLower.contains("r1") || modelLower.contains("think")) {
-                        payload.put("enable_thinking", false)
-                    }
+        val enabled = !config.disableDeepThinking
+        when {
+            pid == "deepseek" || pid == "zhipu" || modelLower.contains("glm") -> {
+                payload.put("thinking", JSONObject().put("type", if (enabled) "enabled" else "disabled"))
+            }
+            pid == "siliconflow" || pid == "dashscope" || modelLower.contains("qwen") -> {
+                payload.put("enable_thinking", enabled)
+            }
+            pid == "openrouter" -> {
+                val obj = payload.optJSONObject("reasoning") ?: JSONObject()
+                obj.put("enabled", enabled)
+                payload.put("reasoning", obj)
+            }
+            pid == "custom" -> {
+                if (modelLower.contains("deepseek") || modelLower.contains("qwen") || modelLower.contains("r1") || modelLower.contains("think")) {
+                    payload.put("enable_thinking", enabled)
                 }
             }
+        }
+    }
+
+    /**
+     * 獨立控制「思考強度」（與深度思考開關完全不關聯，無論深度思考開或關均可獨立設定）。
+     */
+    private fun applyIndependentReasoningEffort(
+        payload: JSONObject,
+        config: AiConfig
+    ) {
+        val effort = config.reasoningEffort
+        if (effort == ReasoningEffort.NONE) return
+
+        if (config.providerId == "openrouter") {
+            val obj = payload.optJSONObject("reasoning") ?: JSONObject()
+            obj.put("effort", effort.code)
+            payload.put("reasoning", obj)
         } else {
-            val effort = config.reasoningEffort
-            when {
-                pid == "deepseek" -> {
-                    payload.put("thinking", JSONObject().put("type", "enabled"))
-                    if (effort != ReasoningEffort.NONE) {
-                        payload.put("reasoning_effort", effort.code)
-                    }
-                }
-                pid == "siliconflow" || pid == "dashscope" || modelLower.contains("qwen") -> {
-                    payload.put("enable_thinking", true)
-                }
-                pid == "zhipu" || modelLower.contains("glm") -> {
-                    payload.put("thinking", JSONObject().put("type", "enabled"))
-                }
-                pid == "openrouter" -> {
-                    if (effort != ReasoningEffort.NONE) {
-                        payload.put("reasoning", JSONObject().put("effort", effort.code))
-                    }
-                }
-                pid == "gemini" || isOpenAiReasoning -> {
-                    if (effort != ReasoningEffort.NONE) {
-                        payload.put("reasoning_effort", effort.code)
-                    }
-                }
-            }
+            payload.put("reasoning_effort", effort.code)
         }
     }
 
@@ -358,21 +367,19 @@ object ByokAiClient {
             put("system", systemPrompt)
             if (config.disableDeepThinking) {
                 put("temperature", config.temperature.toDouble())
-            } else if (config.reasoningEffort != ReasoningEffort.NONE) {
+            } else {
                 val budget = when (config.reasoningEffort) {
                     ReasoningEffort.LOW -> 2048
                     ReasoningEffort.MEDIUM -> 8192
                     ReasoningEffort.HIGH -> 16384
-                    ReasoningEffort.NONE -> 0
+                    ReasoningEffort.NONE -> 4096
                 }
-                if (budget > 0) {
-                    val safeMax = maxOf(maxTokensToUse, budget + 4096)
-                    put("max_tokens", safeMax)
-                    put("thinking", JSONObject().apply {
-                        put("type", "enabled")
-                        put("budget_tokens", budget)
-                    })
-                }
+                val safeMax = maxOf(maxTokensToUse, budget + 4096)
+                put("max_tokens", safeMax)
+                put("thinking", JSONObject().apply {
+                    put("type", "enabled")
+                    put("budget_tokens", budget)
+                })
             }
             put("messages", JSONArray().apply {
                 put(JSONObject().apply {
@@ -441,8 +448,6 @@ object ByokAiClient {
         return cleaned to thinks.joinToString("\n\n")
     }
 
-    // ---------- Prompt Builders with Context Budget Guard ----------
-
     private fun formatTime(ts: Long): String {
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
         return fmt.format(Date(ts))
@@ -451,7 +456,6 @@ object ByokAiClient {
     private fun trimToBudget(messages: List<ChatMessage>): Pair<List<ChatMessage>, Int> {
         var chars = 0
         val kept = ArrayList<ChatMessage>()
-        // Keep newest messages first within budget, then restore chronological order
         for (m in messages.asReversed()) {
             val len = m.sourceName.length + m.senderName.length + m.content.length + 24
             if (chars + len > MAX_PROMPT_CHARS && kept.isNotEmpty()) break
@@ -459,8 +463,7 @@ object ByokAiClient {
             chars += len
         }
         kept.reverse()
-        val dropped = messages.size - kept.size
-        return kept to dropped
+        return kept to (messages.size - kept.size)
     }
 
     fun buildGlobalBriefingPrompts(messages: List<ChatMessage>): Pair<String, String> {

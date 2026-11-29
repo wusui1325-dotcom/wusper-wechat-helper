@@ -12,8 +12,9 @@ enum class SourceType(val code: String, val label: String) {
 }
 
 enum class CollectorChannel(val code: String, val label: String) {
-    HIDDEN_DESKTOP_WEB("HIDDEN_DESKTOP_WEB", "隱形電腦版"),
     NOTIFICATION_LISTENER("NOTIFICATION_LISTENER", "通知收集"),
+    ACCESSIBILITY_READER("ACCESSIBILITY_READER", "無障礙免打擾"),
+    SERVER_BRIDGE("SERVER_BRIDGE", "自架伺服器"),
     MANUAL_IMPORT("MANUAL_IMPORT", "手動匯入");
 
     companion object {
@@ -21,6 +22,13 @@ enum class CollectorChannel(val code: String, val label: String) {
             entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: NOTIFICATION_LISTENER
     }
 }
+
+data class ServerSyncConfig(
+    val baseUrl: String = "",
+    val token: String = "",
+    val autoSyncEnabled: Boolean = false,
+    val lastSyncTimestamp: Long = 0L
+)
 
 data class ChatSource(
     val id: String,
@@ -71,7 +79,7 @@ enum class ApiStyle(val code: String) {
 }
 
 enum class ReasoningEffort(val code: String, val label: String) {
-    NONE("none", "關閉"),
+    NONE("none", "不設定"),
     LOW("low", "低"),
     MEDIUM("medium", "中"),
     HIGH("high", "高");
@@ -90,7 +98,6 @@ data class AiProviderPreset(
     val apiStyle: ApiStyle,
     val defaultModel: String,
     val defaultMaxTokens: Int = 16384,
-    val supportsIndependentDisableThinking: Boolean = true,
     val note: String
 )
 
@@ -104,8 +111,7 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "deepseek-chat",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
-            note = "官方協議獨立關閉深度思考（thinking: disabled），超限自動降級重試"
+            note = "深度思考（thinking）與思考強度（reasoning_effort）完全獨立控制"
         ),
         AiProviderPreset(
             id = "openai",
@@ -115,7 +121,6 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "gpt-4.1",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
             note = "自動區分 max_tokens 與推理模型 max_completion_tokens / reasoning_effort"
         ),
         AiProviderPreset(
@@ -126,8 +131,7 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "gemini-2.5-flash",
             defaultMaxTokens = 32768,
-            supportsIndependentDisableThinking = true,
-            note = "OpenAI 相容端點，預設 32K 高輸出上限，支援獨立關閉思考"
+            note = "OpenAI 相容端點，預設 32K 高輸出上限，支援獨立思考強度"
         ),
         AiProviderPreset(
             id = "anthropic",
@@ -137,8 +141,7 @@ object ProviderCatalog {
             apiStyle = ApiStyle.ANTHROPIC,
             defaultModel = "claude-sonnet-4-20250514",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
-            note = "原生 Messages API，獨立開關 Extended Thinking 與 budget_tokens"
+            note = "原生 Messages API，獨立開關 Extended Thinking 與思考預算"
         ),
         AiProviderPreset(
             id = "openrouter",
@@ -148,8 +151,7 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "deepseek/deepseek-chat-v3-0324",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
-            note = "聚合多模型，支援 reasoning.enabled=false 獨立關閉思考"
+            note = "聚合多模型，獨立控制 reasoning.enabled 與 reasoning.effort"
         ),
         AiProviderPreset(
             id = "siliconflow",
@@ -159,8 +161,7 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "deepseek-ai/DeepSeek-V3",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
-            note = "原生注入 enable_thinking: false 獨立關閉深度思考"
+            note = "獨立注入 enable_thinking 與 reasoning_effort"
         ),
         AiProviderPreset(
             id = "dashscope",
@@ -170,8 +171,7 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "qwen-plus",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
-            note = "原生注入 enable_thinking: false 獨立關閉深度思考"
+            note = "獨立注入 enable_thinking 與 reasoning_effort"
         ),
         AiProviderPreset(
             id = "zhipu",
@@ -181,8 +181,7 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "glm-4-plus",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
-            note = "原生注入 thinking: { type: disabled } 獨立關閉深度思考"
+            note = "獨立注入 thinking.type 與 reasoning_effort"
         ),
         AiProviderPreset(
             id = "groq",
@@ -192,7 +191,6 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "llama-3.3-70b-versatile",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
             note = "極速推論引擎，相容 OpenAI 格式"
         ),
         AiProviderPreset(
@@ -203,7 +201,6 @@ object ProviderCatalog {
             apiStyle = ApiStyle.OPENAI_COMPAT,
             defaultModel = "",
             defaultMaxTokens = 16384,
-            supportsIndependentDisableThinking = true,
             note = "適用於任何中轉站 / Ollama / vLLM，具多層 400 自動相容重試"
         )
     )
@@ -225,12 +222,3 @@ data class AiConfig(
     val customSystemPrompt: String = "",
     val showThinkingProcess: Boolean = false
 )
-
-enum class HiddenEngineState(val label: String) {
-    IDLE("未啟動"),
-    LOADING("背景初始化中"),
-    WAITING_QR("待掃碼登入"),
-    CONNECTED("隱形背景運行中"),
-    RESTRICTED("帳號受網頁版限制"),
-    ERROR("連線異常")
-}

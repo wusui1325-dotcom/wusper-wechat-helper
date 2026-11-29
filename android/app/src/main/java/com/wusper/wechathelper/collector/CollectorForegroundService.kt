@@ -34,9 +34,6 @@ class CollectorForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val unread = WusperWeChatApp.instance.database.getTotalUnreadCount()
         startForeground(NOTIFICATION_ID, buildNotification(unread))
-        if (WusperWeChatApp.instance.configStore.hiddenEngineEnabled.value) {
-            HiddenWeChatEngine.startHidden(applicationContext)
-        }
         return START_STICKY
     }
 
@@ -84,7 +81,7 @@ class CollectorForegroundService : Service() {
                 "背景訊息收集服務",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "維持隱形背景收集引擎持續運作"
+                description = "維持背景訊息收集與即時未讀統計"
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)

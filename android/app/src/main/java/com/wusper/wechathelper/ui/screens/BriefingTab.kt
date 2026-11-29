@@ -16,14 +16,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -31,14 +31,16 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MarkChatUnread
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -57,7 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.wusper.wechathelper.model.AiConfig
 import com.wusper.wechathelper.model.AiReport
 import com.wusper.wechathelper.model.ChatSource
-import com.wusper.wechathelper.model.HiddenEngineState
+import com.wusper.wechathelper.model.ServerSyncConfig
 import com.wusper.wechathelper.model.SourceType
 import com.wusper.wechathelper.ui.components.FlatStreamlinedCard
 import com.wusper.wechathelper.ui.components.MonochromeMarkdownText
@@ -75,8 +77,10 @@ import java.util.Locale
 fun BriefingTab(
     sources: List<ChatSource>,
     totalUnread: Int,
-    hiddenState: HiddenEngineState,
     notificationGranted: Boolean,
+    accessibilityGranted: Boolean,
+    serverConfig: ServerSyncConfig,
+    isSyncingServer: Boolean,
     aiConfig: AiConfig,
     latestReport: AiReport?,
     isGenerating: Boolean,
@@ -86,7 +90,8 @@ fun BriefingTab(
     onMarkAllRead: () -> Unit,
     onOpenSourceDeepDive: (ChatSource) -> Unit,
     onAskFollowUp: (String) -> Unit,
-    onOpenQrLogin: () -> Unit,
+    onSyncServerNow: () -> Unit,
+    onOpenServerGuide: () -> Unit,
     onOpenSettings: () -> Unit,
     onSeedDemo: () -> Unit
 ) {
@@ -95,13 +100,13 @@ fun BriefingTab(
     var showThinking by remember { mutableStateOf(false) }
     val unreadSources = remember(sources) { sources.filter { it.unreadCount > 0 && !it.isMuted } }
     val dateFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    val hasServer = serverConfig.baseUrl.isNotBlank()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Quick onboarding nudge if API key is missing
         if (aiConfig.apiKey.isBlank()) {
             item {
                 FlatStreamlinedCard {
@@ -166,18 +171,28 @@ fun BriefingTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StatusBadgePill(
-                        text = "隱形桌面版：${hiddenState.label}",
-                        icon = Icons.Outlined.DesktopWindows,
-                        active = hiddenState == HiddenEngineState.CONNECTED
-                    )
-                    StatusBadgePill(
-                        text = if (notificationGranted) "通知收集：已啟用" else "通知收集：未授權",
+                        text = if (notificationGranted) "通知收集：運行中" else "通知收集：未授權",
                         icon = Icons.Outlined.NotificationsActive,
                         active = notificationGranted
                     )
                     StatusBadgePill(
-                        text = if (aiConfig.disableDeepThinking) "深度思考：獨立關閉" else "思考強度：${aiConfig.reasoningEffort.label}",
+                        text = if (accessibilityGranted) "免打擾收集：運行中" else "免打擾收集：未開啟",
+                        icon = Icons.Outlined.AccessibilityNew,
+                        active = accessibilityGranted
+                    )
+                    StatusBadgePill(
+                        text = if (hasServer) "自架伺服器：已設定" else "自架伺服器：未設定",
+                        icon = Icons.Outlined.Dns,
+                        active = hasServer
+                    )
+                    StatusBadgePill(
+                        text = if (aiConfig.disableDeepThinking) "深度思考：關" else "深度思考：開",
                         icon = Icons.Outlined.Psychology,
+                        active = false
+                    )
+                    StatusBadgePill(
+                        text = "思考強度：${aiConfig.reasoningEffort.label}",
+                        icon = Icons.Outlined.Speed,
                         active = false
                     )
                 }
@@ -226,12 +241,22 @@ fun BriefingTab(
                         modifier = Modifier.weight(1f),
                         enabled = totalUnread > 0
                     )
-                    StreamlinedOutlineButton(
-                        text = "掃碼登入",
-                        icon = Icons.Outlined.QrCodeScanner,
-                        onClick = onOpenQrLogin,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (hasServer) {
+                        StreamlinedOutlineButton(
+                            text = if (isSyncingServer) "同步中…" else "同步伺服器",
+                            icon = Icons.Outlined.Sync,
+                            onClick = onSyncServerNow,
+                            enabled = !isSyncingServer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        StreamlinedOutlineButton(
+                            text = "自架教學",
+                            icon = Icons.Outlined.MenuBook,
+                            onClick = onOpenServerGuide,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     StreamlinedOutlineButton(
                         text = "模型設定",
                         icon = Icons.Outlined.Tune,
@@ -280,16 +305,25 @@ fun BriefingTab(
             if (unreadSources.isEmpty()) {
                 FlatStreamlinedCard {
                     Text(
-                        text = "目前沒有未讀訊息。開啟隱形桌面版微信或系統通知收集後，新訊息會自動匯入；您也可以先載入示範資料測試 AI 匯報。",
+                        text = "目前沒有未讀訊息。可透過「系統通知收集」、「無障礙免打擾收集」或「自架伺服器 Bridge」自動同步，也可以先載入示範資料測試。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    StreamlinedOutlineButton(
-                        text = "載入示範未讀訊息",
-                        icon = Icons.Outlined.Science,
-                        onClick = onSeedDemo
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StreamlinedOutlineButton(
+                            text = "載入示範未讀",
+                            icon = Icons.Outlined.Science,
+                            onClick = onSeedDemo,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StreamlinedOutlineButton(
+                            text = "自架部署教學",
+                            icon = Icons.Outlined.MenuBook,
+                            onClick = onOpenServerGuide,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             } else {
                 Row(
@@ -327,27 +361,21 @@ fun BriefingTab(
                 }
             } else {
                 FlatStreamlinedCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = latestReport.sourceName,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val durLabel = if (latestReport.durationMs > 0) {
-                                " · ${"%.1f".format(latestReport.durationMs / 1000.0)}s"
-                            } else ""
-                            Text(
-                                text = "${latestReport.modelName} · ${latestReport.messageCount} 條$durLabel · ${dateFmt.format(Date(latestReport.createdAt))}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = latestReport.sourceName,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val durLabel = if (latestReport.durationMs > 0) {
+                            " · ${"%.1f".format(latestReport.durationMs / 1000.0)}s"
+                        } else ""
+                        Text(
+                            text = "${latestReport.modelName} · ${latestReport.messageCount} 條$durLabel · ${dateFmt.format(Date(latestReport.createdAt))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))

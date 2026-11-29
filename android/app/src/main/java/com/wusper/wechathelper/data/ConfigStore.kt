@@ -5,6 +5,7 @@ import com.wusper.wechathelper.model.AiConfig
 import com.wusper.wechathelper.model.ApiStyle
 import com.wusper.wechathelper.model.ProviderCatalog
 import com.wusper.wechathelper.model.ReasoningEffort
+import com.wusper.wechathelper.model.ServerSyncConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,11 +18,11 @@ class ConfigStore(context: Context) {
     private val _aiConfig = MutableStateFlow(loadAiConfig())
     val aiConfig: StateFlow<AiConfig> = _aiConfig.asStateFlow()
 
+    private val _serverConfig = MutableStateFlow(loadServerConfig())
+    val serverConfig: StateFlow<ServerSyncConfig> = _serverConfig.asStateFlow()
+
     private val _darkTheme = MutableStateFlow(prefs.getBoolean(KEY_DARK_THEME, false))
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
-
-    private val _hiddenEngineEnabled = MutableStateFlow(prefs.getBoolean(KEY_HIDDEN_ENGINE, true))
-    val hiddenEngineEnabled: StateFlow<Boolean> = _hiddenEngineEnabled.asStateFlow()
 
     private val _foregroundKeepAlive = MutableStateFlow(prefs.getBoolean(KEY_KEEP_ALIVE, false))
     val foregroundKeepAlive: StateFlow<Boolean> = _foregroundKeepAlive.asStateFlow()
@@ -44,6 +45,15 @@ class ConfigStore(context: Context) {
         )
     }
 
+    private fun loadServerConfig(): ServerSyncConfig {
+        return ServerSyncConfig(
+            baseUrl = prefs.getString(KEY_SERVER_URL, "") ?: "",
+            token = prefs.getString(KEY_SERVER_TOKEN, "") ?: "",
+            autoSyncEnabled = prefs.getBoolean(KEY_SERVER_AUTO_SYNC, false),
+            lastSyncTimestamp = prefs.getLong(KEY_SERVER_LAST_SYNC, 0L)
+        )
+    }
+
     fun saveAiConfig(config: AiConfig) {
         prefs.edit()
             .putString(KEY_PROVIDER_ID, config.providerId)
@@ -58,11 +68,20 @@ class ConfigStore(context: Context) {
             .putString(KEY_CUSTOM_SYSTEM_PROMPT, config.customSystemPrompt)
             .putBoolean(KEY_SHOW_THINKING_PROCESS, config.showThinkingProcess)
             .apply()
-        // Also remember per-provider API key so switching providers doesn't lose keys
         if (config.apiKey.isNotBlank()) {
             prefs.edit().putString("key_for_${config.providerId}", config.apiKey.trim()).apply()
         }
         _aiConfig.value = config
+    }
+
+    fun saveServerConfig(config: ServerSyncConfig) {
+        prefs.edit()
+            .putString(KEY_SERVER_URL, config.baseUrl.trim())
+            .putString(KEY_SERVER_TOKEN, config.token.trim())
+            .putBoolean(KEY_SERVER_AUTO_SYNC, config.autoSyncEnabled)
+            .putLong(KEY_SERVER_LAST_SYNC, config.lastSyncTimestamp)
+            .apply()
+        _serverConfig.value = config
     }
 
     fun getSavedKeyForProvider(providerId: String): String {
@@ -90,11 +109,6 @@ class ConfigStore(context: Context) {
         _darkTheme.value = enabled
     }
 
-    fun setHiddenEngineEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_HIDDEN_ENGINE, enabled).apply()
-        _hiddenEngineEnabled.value = enabled
-    }
-
     fun setForegroundKeepAlive(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_KEEP_ALIVE, enabled).apply()
         _foregroundKeepAlive.value = enabled
@@ -112,8 +126,11 @@ class ConfigStore(context: Context) {
         private const val KEY_REASONING_EFFORT = "reasoning_effort"
         private const val KEY_CUSTOM_SYSTEM_PROMPT = "custom_system_prompt"
         private const val KEY_SHOW_THINKING_PROCESS = "show_thinking_process"
+        private const val KEY_SERVER_URL = "server_url"
+        private const val KEY_SERVER_TOKEN = "server_token"
+        private const val KEY_SERVER_AUTO_SYNC = "server_auto_sync"
+        private const val KEY_SERVER_LAST_SYNC = "server_last_sync"
         private const val KEY_DARK_THEME = "dark_theme"
-        private const val KEY_HIDDEN_ENGINE = "hidden_engine_enabled"
         private const val KEY_KEEP_ALIVE = "foreground_keep_alive"
     }
 }

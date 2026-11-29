@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -31,23 +32,22 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -74,9 +74,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wusper.wechathelper.model.AiConfig
-import com.wusper.wechathelper.model.HiddenEngineState
 import com.wusper.wechathelper.model.ProviderCatalog
 import com.wusper.wechathelper.model.ReasoningEffort
+import com.wusper.wechathelper.model.ServerSyncConfig
 import com.wusper.wechathelper.ui.components.ConfirmActionDialog
 import com.wusper.wechathelper.ui.components.FlatStreamlinedCard
 import com.wusper.wechathelper.ui.components.SectionHeaderRow
@@ -89,25 +89,28 @@ import com.wusper.wechathelper.ui.components.StreamlinedPrimaryButton
 @Composable
 fun SettingsTab(
     config: AiConfig,
+    serverConfig: ServerSyncConfig,
+    serverStatusMessage: String?,
+    isTestingServer: Boolean,
+    isSyncingServer: Boolean,
     cachedModels: List<String>,
     isFetchingModels: Boolean,
     isTestingConnection: Boolean,
     statusMessage: String?,
-    hiddenState: HiddenEngineState,
-    hiddenDetail: String,
-    hiddenEnabled: Boolean,
     keepAliveEnabled: Boolean,
     notificationGranted: Boolean,
+    accessibilityGranted: Boolean,
     darkTheme: Boolean,
     onSelectProvider: (String) -> Unit,
     onUpdateConfig: (AiConfig) -> Unit,
+    onUpdateServerConfig: (ServerSyncConfig) -> Unit,
+    onOpenServerGuide: () -> Unit,
+    onTestServer: () -> Unit,
+    onSyncServerNow: () -> Unit,
     onFetchModels: () -> Unit,
     onTestConnection: () -> Unit,
-    onToggleHiddenEngine: (Boolean) -> Unit,
-    onOpenQrLogin: () -> Unit,
-    onReloadHiddenEngine: () -> Unit,
-    onClearHiddenSession: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onExportJson: () -> String,
@@ -116,6 +119,7 @@ fun SettingsTab(
 ) {
     val context = LocalContext.current
     var showApiKey by remember { mutableStateOf(false) }
+    var showServerToken by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var maxTokensText by remember(config.maxTokens) { mutableStateOf(config.maxTokens.toString()) }
@@ -151,18 +155,120 @@ fun SettingsTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Background WeChat Collector Engine
+        // 1. Self-Hosted Server Bridge & Interactive Step-by-Step Guide
         item {
             SectionHeaderRow(
-                title = "背景微信收集引擎",
-                icon = Icons.Outlined.DesktopWindows,
+                title = "自架伺服器對接（VPS / Coolify）",
+                icon = Icons.Outlined.Dns,
                 trailing = {
-                    StatusBadgePill(
-                        text = hiddenState.label,
-                        icon = Icons.Outlined.DesktopWindows,
-                        active = hiddenState == HiddenEngineState.CONNECTED
+                    StreamlinedPillChip(
+                        text = "一步步教學",
+                        icon = Icons.Outlined.MenuBook,
+                        selected = true,
+                        onClick = onOpenServerGuide
                     )
                 }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlatStreamlinedCard {
+                Text(
+                    text = "將開源倉庫內的 /server Bridge 部署到你的 VPS（Linux VPS / Coolify / Docker），即可在手機免開微信下即時同步所有群組與免打擾未讀。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                StreamlinedPrimaryButton(
+                    text = "開啟自架伺服器 5 步驟部署教學",
+                    icon = Icons.Outlined.MenuBook,
+                    onClick = onOpenServerGuide,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = serverConfig.baseUrl,
+                    onValueChange = { onUpdateServerConfig(serverConfig.copy(baseUrl = it)) },
+                    label = { Text("伺服器網址（例：https://bridge.example.com）") },
+                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = StreamlinedFieldShape,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = serverConfig.token,
+                    onValueChange = { onUpdateServerConfig(serverConfig.copy(token = it)) },
+                    label = { Text("BRIDGE_TOKEN（Bearer 驗證密鑰）") },
+                    leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        IconButton(onClick = { showServerToken = !showServerToken }) {
+                            Icon(
+                                imageVector = if (showServerToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    visualTransformation = if (showServerToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    shape = StreamlinedFieldShape,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StreamlinedOutlineButton(
+                        text = if (isTestingServer) "測試中…" else "測試連線",
+                        icon = Icons.Outlined.Bolt,
+                        onClick = onTestServer,
+                        enabled = !isTestingServer && serverConfig.baseUrl.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    StreamlinedPrimaryButton(
+                        text = if (isSyncingServer) "同步中…" else "立即同步",
+                        icon = Icons.Outlined.Sync,
+                        onClick = onSyncServerNow,
+                        loading = isSyncingServer,
+                        enabled = serverConfig.baseUrl.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("前景自動輪詢同步（每 30 秒）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "開啟後 App 會定時從你的伺服器增量拉取新訊息",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = serverConfig.autoSyncEnabled,
+                        onCheckedChange = { onUpdateServerConfig(serverConfig.copy(autoSyncEnabled = it)) }
+                    )
+                }
+                if (!serverStatusMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = serverStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // 2. Native Dual-Channel WeChat Collector (Notification + Accessibility)
+        item {
+            SectionHeaderRow(
+                title = "本機原生微信收集引擎（零封號風險）",
+                icon = Icons.Outlined.NotificationsActive
             )
             Spacer(modifier = Modifier.height(6.dp))
             FlatStreamlinedCard {
@@ -172,40 +278,31 @@ fun SettingsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("內置隱形電腦版微信引擎", style = MaterialTheme.typography.titleMedium)
+                        Text("1. 系統通知監聽收集", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = hiddenDetail,
+                            text = if (notificationGranted) {
+                                "已授權！背景自動抓取微信群組與私訊通知。請確認微信內已開啟「通知顯示消息詳情」。"
+                            } else {
+                                "全自動背景抓取每一條微信通知，零帳號風險。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = hiddenEnabled, onCheckedChange = onToggleHiddenEngine)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusBadgePill(
+                        text = if (notificationGranted) "運行中" else "未授權",
+                        icon = Icons.Outlined.NotificationsActive,
+                        active = notificationGranted
+                    )
                 }
-
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StreamlinedPrimaryButton(
-                        text = "掃碼登入",
-                        icon = Icons.Outlined.QrCodeScanner,
-                        onClick = onOpenQrLogin,
-                        modifier = Modifier.weight(1.2f)
-                    )
-                    StreamlinedOutlineButton(
-                        text = "重整",
-                        icon = Icons.Outlined.Refresh,
-                        onClick = onReloadHiddenEngine,
-                        modifier = Modifier.weight(0.9f)
-                    )
-                    StreamlinedOutlineButton(
-                        text = "登出",
-                        icon = Icons.Outlined.Logout,
-                        onClick = onClearHiddenSession,
-                        modifier = Modifier.weight(0.9f)
-                    )
-                }
+                StreamlinedOutlineButton(
+                    text = if (notificationGranted) "管理系統通知讀取權限" else "前往開啟通知讀取權限",
+                    icon = Icons.Outlined.Security,
+                    onClick = onOpenNotificationSettings,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
@@ -214,24 +311,29 @@ fun SettingsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("系統通知層全自動收集（零封號風險）", style = MaterialTheme.typography.titleMedium)
+                        Text("2. 無障礙免打擾群組收集（選配）", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = if (notificationGranted) "已授權讀取微信通知並自動去重寫入本機庫" else "建議同時開啟，與隱形引擎雙軌互補收集每條訊息",
+                            text = if (accessibilityGranted) {
+                                "已啟用！瀏覽微信聊天列表時自動同步免打擾群組訊息。"
+                            } else {
+                                "補抓免打擾群組不發通知的盲區，僅本機唯讀。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     StatusBadgePill(
-                        text = if (notificationGranted) "已開啟" else "未開啟",
-                        icon = Icons.Outlined.NotificationsActive,
-                        active = notificationGranted
+                        text = if (accessibilityGranted) "運行中" else "未開啟",
+                        icon = Icons.Outlined.AccessibilityNew,
+                        active = accessibilityGranted
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 StreamlinedOutlineButton(
-                    text = "前往系統設定開啟通知讀取權限",
-                    icon = Icons.Outlined.Security,
-                    onClick = onOpenNotificationSettings,
+                    text = if (accessibilityGranted) "管理無障礙輔助服務" else "前往開啟無障礙輔助服務",
+                    icon = Icons.Outlined.AccessibilityNew,
+                    onClick = onOpenAccessibilitySettings,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -247,7 +349,7 @@ fun SettingsTab(
                         Column {
                             Text("背景常駐保活服務", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "以低干擾通知即時顯示未讀數並維持背景抓取",
+                                "以低干擾通知即時顯示未讀數並維持背景穩定",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -258,7 +360,7 @@ fun SettingsTab(
             }
         }
 
-        // 2. BYOK Provider & Auto-Fetch Models
+        // 3. BYOK Provider & Auto-Fetch Models
         item {
             SectionHeaderRow(
                 title = "BYOK 模型與端點設定",
@@ -365,10 +467,10 @@ fun SettingsTab(
             }
         }
 
-        // 3. High Max Tokens & Independent Deep Thinking vs Reasoning Effort
+        // 4. High Max Tokens & Completely Independent Deep Thinking + Reasoning Effort
         item {
             SectionHeaderRow(
-                title = "輸出上限與深度思考獨立控制",
+                title = "輸出上限與獨立思考參數",
                 icon = Icons.Outlined.Tune
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -413,6 +515,7 @@ fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                // Control A: Deep Thinking Switch (100% independent)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = StreamlinedFieldShape,
@@ -430,11 +533,11 @@ fun SettingsTab(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("獨立關閉深度思考", style = MaterialTheme.typography.titleMedium)
+                                Text("關閉深度思考（獨立開關）", style = MaterialTheme.typography.titleMedium)
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "與下方「思考強度」完全分開。開啟後依供應商原生協議關閉深度思考並自動過濾 <think> 標籤。",
+                                text = "僅控制 thinking / enable_thinking 欄位（DeepSeek、Qwen、GLM、OpenRouter、Claude），與下方「思考強度」完全分開、互不影響。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -448,11 +551,17 @@ fun SettingsTab(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = if (config.disableDeepThinking) "思考強度（已因深度思考關閉而停用）" else "思考強度（獨立控制 Reasoning Effort）",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (config.disableDeepThinking) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                )
+
+                // Control B: Reasoning Effort (100% independent, ALWAYS enabled!)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "思考強度（reasoning_effort，與深度思考完全獨立）",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -462,8 +571,8 @@ fun SettingsTab(
                         StreamlinedPillChip(
                             text = eff.label,
                             icon = Icons.Outlined.Speed,
-                            selected = !config.disableDeepThinking && config.reasoningEffort == eff,
-                            enabled = !config.disableDeepThinking,
+                            selected = config.reasoningEffort == eff,
+                            enabled = true,
                             onClick = { onUpdateConfig(config.copy(reasoningEffort = eff)) },
                             modifier = Modifier.weight(1f)
                         )
@@ -503,7 +612,7 @@ fun SettingsTab(
             }
         }
 
-        // 4. Appearance & Data Management
+        // 5. Appearance & Data Management
         item {
             SectionHeaderRow(
                 title = "外觀與本機資料",
