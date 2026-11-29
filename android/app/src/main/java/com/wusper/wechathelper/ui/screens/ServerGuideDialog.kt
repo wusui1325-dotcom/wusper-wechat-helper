@@ -22,9 +22,11 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
@@ -76,7 +78,7 @@ fun ServerGuideDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("自架伺服器一步步部署教學", style = MaterialTheme.typography.titleMedium)
+                        Text("VPS 雲端桌面版微信 6 步部署教學", style = MaterialTheme.typography.titleMedium)
                     }
                     StreamlinedOutlineButton(
                         text = "關閉",
@@ -92,58 +94,67 @@ fun ServerGuideDialog(
                 ) {
                     item {
                         GuideStepCard(
-                            stepTitle = "第 1 步：連線你的 VPS（或 Coolify 伺服器）",
-                            icon = Icons.Outlined.Terminal,
-                            description = "透過 SSH 登入你的伺服器。若使用 Coolify，亦可直接從 GitHub 倉庫的 /server 目錄一鍵部署（Port 8787）。",
-                            command = "ssh root@your-server-ip",
+                            stepTitle = "第 1 步：登入 VPS 並檢查架構與記憶體",
+                            icon = Icons.Outlined.Memory,
+                            description = "透過 SSH 登入你的 Linux VPS，確認架構為 x86_64 且剩餘記憶體至少 2GB；並放行 8787（Bridge 同步埠）與 6080（一次性掃碼用 noVNC 埠）。",
+                            command = "ssh root@your-server-ip\nuname -m && free -h\nufw allow 8787/tcp && ufw allow 6080/tcp",
                             onCopy = { copyCmd(context, it) }
                         )
                     }
                     item {
                         GuideStepCard(
-                            stepTitle = "第 2 步：拉取專案並設定同步密鑰",
+                            stepTitle = "第 2 步：拉取倉庫並設定專屬同步密鑰",
                             icon = Icons.Outlined.CloudUpload,
-                            description = "下載開源倉庫中的 Bridge 伺服器程式碼，並設定專屬的 BRIDGE_TOKEN 保護你的私人訊息流。",
-                            command = "git clone https://github.com/wusui1325-dotcom/wusper-wechat-helper.git\ncd wusper-wechat-helper/server\necho 'BRIDGE_TOKEN=wusper-my-secret-token' > .env",
+                            description = "下載或更新開源倉庫內的 /server 目錄，將 BRIDGE_TOKEN 換成你自己的強密碼。",
+                            command = "git clone https://github.com/wusui1325-dotcom/wusper-wechat-helper.git\ncd wusper-wechat-helper/server\necho 'BRIDGE_TOKEN=your-strong-secret-token' > .env",
                             onCopy = { copyCmd(context, it) }
                         )
                     }
                     item {
                         GuideStepCard(
-                            stepTitle = "第 3 步：啟動 Docker Bridge 服務",
-                            icon = Icons.Outlined.PlayArrow,
-                            description = "啟動後服務會監聽 8787 埠並自動持久化 SQLite。建議以 Cloudflare / Caddy / Coolify 反向代理加上 HTTPS。",
-                            command = "docker compose up -d --build\ncurl http://127.0.0.1:8787/health",
+                            stepTitle = "第 3 步：一鍵啟動 Bridge ＋ 雲端桌面版微信容器",
+                            icon = Icons.Outlined.DesktopWindows,
+                            description = "同時啟動 3 個服務：8787 埠 Bridge API、6080 埠無頭桌面版微信（noVNC）、8788 埠通用 Webhook 轉發適配器。",
+                            command = "docker compose -f docker-compose.yml -f docker-compose.wechat.yml up -d --build\ncurl http://127.0.0.1:8787/health",
                             onCopy = { copyCmd(context, it) }
                         )
                     }
                     item {
                         GuideStepCard(
-                            stepTitle = "第 4 步：對接電腦/Linux 微信或任意機器人推送",
+                            stepTitle = "第 4 步：瀏覽器開啟 noVNC 掃碼登入雲端微信",
+                            icon = Icons.Outlined.QrCodeScanner,
+                            description = "在手機或電腦瀏覽器打開下方網址，掃碼登入桌面版微信。登入後直接關閉瀏覽器分頁即可，容器會在 VPS 背景常駐（登入完建議在防火牆關閉 6080 埠以保安全）。",
+                            command = "http://your-server-ip:6080",
+                            onCopy = { copyCmd(context, it) }
+                        )
+                    }
+                    item {
+                        GuideStepCard(
+                            stepTitle = "第 5 步：將微信回調指向 8788 轉發器並測試寫入",
                             icon = Icons.Outlined.Dns,
-                            description = "讓你的 PC/Linux 桌面版微信轉發器（如 WeChatFerry / PadLocal / 快捷指令）將收到的每條訊息 POST 至 /api/v1/ingest。可用以下指令先測試寫入一條：",
-                            command = """curl -X POST http://your-server-ip:8787/api/v1/ingest \
-  -H "Authorization: Bearer wusper-my-secret-token" \
+                            description = "將你的微信轉發插件（如 WeChatFerry / wxhelper / GeWeChat / Wechaty）回調網址設為 http://127.0.0.1:8788/webhook，即可自動清洗並寫入 8787 Bridge。也可先跑下方指令驗證：",
+                            command = """curl -X POST http://127.0.0.1:8787/api/v1/ingest \
+  -H "Authorization: Bearer your-strong-secret-token" \
   -H "Content-Type: application/json" \
-  -d '{"source_name":"研發群","is_group":true,"sender_name":"Alex","content":"測試伺服器同步成功！"}'""",
+  -d '{"source_name":"測試群","is_group":true,"sender_name":"Alex","content":"VPS 雲端同步成功！"}'""",
                             onCopy = { copyCmd(context, it) }
                         )
                     }
                     item {
                         GuideStepCard(
-                            stepTitle = "第 5 步：回到 App 填入網址與 Token 開始同步",
+                            stepTitle = "第 6 步：回到 App 填入 :8787 網址與 Token",
                             icon = Icons.Outlined.Sync,
-                            description = "填入你的伺服器網址（例如 https://bridge.example.com 或你的 HTTPS 網域）與 BRIDGE_TOKEN，點「測試連線」與「立即同步」，即可在總覽頁讓 AI 總結全部未讀！",
+                            description = "務必填寫帶 :8787 埠號的網址（如 http://your-server-ip:8787），或已反代指向 8787 的獨立子域名（勿填主站網址，否則會 404）。點「測試連線」→「立即同步」並開啟自動輪詢即可完成！",
                             command = null,
                             onCopy = {}
                         )
                     }
                     item {
                         StreamlinedPrimaryButton(
-                            text = "自動填入範例 VPS 網址與 Token",
+                            text = "填入範本網址（請再替換為你的 IP 與 Token）",
                             icon = Icons.Outlined.AutoFixHigh,
                             onClick = {
-                                onFillExampleConfig("https://bridge.example.com", "wusper-my-secret-token")
+                                onFillExampleConfig("http://your-server-ip:8787", "your-strong-secret-token")
                                 onDismiss()
                             },
                             modifier = Modifier.fillMaxWidth()

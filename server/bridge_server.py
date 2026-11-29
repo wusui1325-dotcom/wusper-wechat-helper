@@ -1,8 +1,9 @@
-"""Wusper WeChat Bridge Server — Lightweight self-hosted message relay for Wusper WeChat Helper.
+"""Wusper WeChat Bridge Server — Self-hosted message relay for Wusper WeChat Helper.
 
 Endpoints:
   GET  /health
   POST /api/v1/ingest        (Bearer token required)
+  POST /api/v1/ingest/batch  (Bearer token required)
   GET  /api/v1/messages      (Bearer token required; ?since=<ms>&limit=300)
 """
 from __future__ import annotations
@@ -18,8 +19,10 @@ from pydantic import BaseModel, Field
 
 DB_PATH = os.environ.get("BRIDGE_DB_PATH", "/data/bridge.db")
 BRIDGE_TOKEN = os.environ.get("BRIDGE_TOKEN", "").strip()
+SERVICE_NAME = "wusper-wechat-bridge"
+SERVICE_VERSION = "1.3.0"
 
-app = FastAPI(title="Wusper WeChat Bridge", version="1.2.0")
+app = FastAPI(title="Wusper WeChat Bridge", version=SERVICE_VERSION)
 
 
 def _conn() -> sqlite3.Connection:
@@ -79,7 +82,7 @@ class IngestBatchRequest(BaseModel):
 
 @app.get("/")
 def root():
-    return {"service": "wusper-wechat-bridge", "version": "1.2.0", "status": "ok"}
+    return {"service": SERVICE_NAME, "version": SERVICE_VERSION, "status": "ok"}
 
 
 @app.get("/health")
@@ -89,7 +92,8 @@ def health():
         sources = conn.execute("SELECT COUNT(DISTINCT source_name) FROM bridge_messages").fetchone()[0]
     return {
         "ok": True,
-        "version": "1.2.0",
+        "service": SERVICE_NAME,
+        "version": SERVICE_VERSION,
         "total_messages": total,
         "total_sources": sources,
         "auth_enabled": bool(BRIDGE_TOKEN),

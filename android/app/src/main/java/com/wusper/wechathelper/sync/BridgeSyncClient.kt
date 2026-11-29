@@ -48,8 +48,13 @@ object BridgeSyncClient {
                     throw IllegalStateException("伺服器回應 HTTP ${resp.code}：${body.take(160)}")
                 }
                 val obj = JSONObject(body)
+                val service = obj.optString("service", "")
+                val version = obj.optString("version", "")
+                if (service != "wusper-wechat-bridge" && version.isBlank()) {
+                    throw IllegalStateException("此網址不是 Wusper WeChat Bridge（請確認加上 :8787 埠號或反代至 8787）")
+                }
                 BridgeHealthResult(
-                    version = obj.optString("version", "unknown"),
+                    version = version.ifBlank { "1.x" },
                     totalMessages = obj.optInt("total_messages", 0),
                     totalSources = obj.optInt("total_sources", 0),
                     authEnabled = obj.optBoolean("auth_enabled", false)

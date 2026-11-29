@@ -178,7 +178,7 @@ fun SettingsTab(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 StreamlinedPrimaryButton(
-                    text = "開啟自架伺服器 5 步驟部署教學",
+                    text = "開啟雲端桌面版微信 6 步驟部署教學",
                     icon = Icons.Outlined.MenuBook,
                     onClick = onOpenServerGuide,
                     modifier = Modifier.fillMaxWidth()

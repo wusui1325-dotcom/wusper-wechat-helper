@@ -1,0 +1,36 @@
+# Optional headless Desktop WeChat + noVNC stack (x86_64 recommended, >= 2GB RAM).
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.wechat.yml up -d --build
+#
+# After startup, open http://<your-server-ip>:6080 in your browser (or inside the App)
+# to scan the WeChat QR code once, then close the browser — WeChat stays running headless.
+
+services:
+  wechat-desktop:
+    image: ricwang/docker-wechat:latest
+    container_name: wusper-wechat-desktop
+    restart: unless-stopped
+    shm_size: "1g"
+    ports:
+      - "6080:5800"
+    environment:
+      - LANG=zh_TW.UTF-8
+      - TZ=Asia/Hong_Kong
+      - DISPLAY_WIDTH=1280
+      - DISPLAY_HEIGHT=800
+    volumes:
+      - ./wechat-data:/root/.xwechat
+      - ./wechat-files:/root/xwechat_files
+
+  wechat-webhook-adapter:
+    build: .
+    container_name: wusper-wechat-adapter
+    restart: unless-stopped
+    command: ["uvicorn", "wechat_forwarder:app", "--host", "0.0.0.0", "--port", "8788"]
+    ports:
+      - "8788:8788"
+    environment:
+      - BRIDGE_URL=http://wusper-wechat-bridge:8787
+      - BRIDGE_TOKEN=${BRIDGE_TOKEN:-change-me-to-a-strong-token}
+    depends_on:
+      - wusper-wechat-bridge
