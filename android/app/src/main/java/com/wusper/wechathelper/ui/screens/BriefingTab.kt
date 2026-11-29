@@ -1,0 +1,375 @@
+package com.wusper.wechathelper.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.MarkChatUnread
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.wusper.wechathelper.model.AiConfig
+import com.wusper.wechathelper.model.AiReport
+import com.wusper.wechathelper.model.ChatSource
+import com.wusper.wechathelper.model.HiddenEngineState
+import com.wusper.wechathelper.model.SourceType
+import com.wusper.wechathelper.ui.components.FlatStreamlinedCard
+import com.wusper.wechathelper.ui.components.SectionHeaderRow
+import com.wusper.wechathelper.ui.components.StatusBadgePill
+import com.wusper.wechathelper.ui.components.StreamlinedFieldShape
+import com.wusper.wechathelper.ui.components.StreamlinedOutlineButton
+import com.wusper.wechathelper.ui.components.StreamlinedPillChip
+import com.wusper.wechathelper.ui.components.StreamlinedPrimaryButton
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun BriefingTab(
+    sources: List<ChatSource>,
+    totalUnread: Int,
+    hiddenState: HiddenEngineState,
+    notificationGranted: Boolean,
+    aiConfig: AiConfig,
+    latestReport: AiReport?,
+    isGenerating: Boolean,
+    errorBanner: String?,
+    onSummarizeAllUnread: () -> Unit,
+    onMarkAllRead: () -> Unit,
+    onOpenSourceDeepDive: (ChatSource) -> Unit,
+    onAskFollowUp: (String) -> Unit,
+    onOpenQrLogin: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSeedDemo: () -> Unit
+) {
+    val context = LocalContext.current
+    var followUpInput by remember { mutableStateOf("") }
+    var showThinking by remember { mutableStateOf(false) }
+    val unreadSources = remember(sources) { sources.filter { it.unreadCount > 0 && !it.isMuted } }
+    val dateFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Live Collector Telemetry & Unread Hero Card
+        item {
+            FlatStreamlinedCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "未讀情報中樞",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "待匯報 $totalUnread 條 · ${unreadSources.size} 個活躍來源",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusBadgePill(
+                        text = "$totalUnread 未讀",
+                        icon = Icons.Outlined.MarkChatUnread,
+                        active = totalUnread > 0
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatusBadgePill(
+                        text = "隱形桌面版：${hiddenState.label}",
+                        icon = Icons.Outlined.DesktopWindows,
+                        active = hiddenState == HiddenEngineState.CONNECTED
+                    )
+                    StatusBadgePill(
+                        text = if (notificationGranted) "通知收集：已啟用" else "通知收集：未授權",
+                        icon = Icons.Outlined.NotificationsActive,
+                        active = notificationGranted
+                    )
+                    StatusBadgePill(
+                        text = if (aiConfig.disableDeepThinking) "深度思考：獨立關閉" else "思考強度：${aiConfig.reasoningEffort.label}",
+                        icon = Icons.Outlined.Psychology,
+                        active = false
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                StreamlinedPrimaryButton(
+                    text = if (isGenerating) "AI 正在整理未讀匯報…" else "一鍵 AI 總結全部未讀",
+                    icon = Icons.Outlined.AutoAwesome,
+                    onClick = onSummarizeAllUnread,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = totalUnread > 0,
+                    loading = isGenerating
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StreamlinedOutlineButton(
+                        text = "全部已讀",
+                        icon = Icons.Outlined.DoneAll,
+                        onClick = onMarkAllRead,
+                        modifier = Modifier.weight(1f),
+                        enabled = totalUnread > 0
+                    )
+                    StreamlinedOutlineButton(
+                        text = "掃碼登入",
+                        icon = Icons.Outlined.QrCodeScanner,
+                        onClick = onOpenQrLogin,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StreamlinedOutlineButton(
+                        text = "模型設定",
+                        icon = Icons.Outlined.Tune,
+                        onClick = onOpenSettings,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        if (!errorBanner.isNullOrBlank()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = StreamlinedFieldShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                ) {
+                    Text(
+                        text = errorBanner,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
+
+        // 2. Quick-pick Unread Groups for Instant Deep-Dive
+        item {
+            SectionHeaderRow(
+                title = "指定群組 / 來源詳解",
+                icon = Icons.Outlined.Groups,
+                trailing = {
+                    if (sources.isEmpty()) {
+                        StreamlinedPillChip(
+                            text = "載入示範未讀",
+                            icon = Icons.Outlined.Science,
+                            selected = false,
+                            onClick = onSeedDemo
+                        )
+                    }
+                }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            if (unreadSources.isEmpty()) {
+                FlatStreamlinedCard {
+                    Text(
+                        text = "目前沒有未讀訊息。開啟隱形桌面版微信或系統通知收集後，新訊息會自動匯入；您也可以先載入示範資料測試 AI 匯報。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    StreamlinedOutlineButton(
+                        text = "載入示範未讀訊息",
+                        icon = Icons.Outlined.Science,
+                        onClick = onSeedDemo
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    unreadSources.forEach { src ->
+                        StreamlinedPillChip(
+                            text = "${src.name} (${src.unreadCount})",
+                            icon = if (src.type == SourceType.GROUP) Icons.Outlined.Groups else Icons.Outlined.Person,
+                            selected = false,
+                            onClick = { onOpenSourceDeepDive(src) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Latest AI Briefing Output + Follow-Up Q&A
+        item {
+            SectionHeaderRow(
+                title = "最新 AI 總結匯報",
+                icon = Icons.Outlined.Forum
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            if (latestReport == null) {
+                FlatStreamlinedCard {
+                    Text(
+                        text = "尚未產生匯報。點選上方「一鍵 AI 總結全部未讀」，或選擇任意群組進行單群詳解。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                FlatStreamlinedCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = latestReport.sourceName,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${latestReport.modelName} · ${latestReport.messageCount} 條訊息 · ${dateFmt.format(Date(latestReport.createdAt))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StreamlinedOutlineButton(
+                            text = "複製",
+                            icon = Icons.Outlined.ContentCopy,
+                            onClick = { copyText(context, latestReport.markdownContent) }
+                        )
+                    }
+
+                    if (latestReport.thinkingContent.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        StreamlinedPillChip(
+                            text = if (showThinking) "隱藏思考過程" else "展開思考過程",
+                            icon = if (showThinking) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            selected = showThinking,
+                            onClick = { showThinking = !showThinking }
+                        )
+                        if (showThinking) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = StreamlinedFieldShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Text(
+                                    text = latestReport.thinkingContent,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SelectionContainer {
+                        Text(
+                            text = latestReport.markdownContent,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = followUpInput,
+                            onValueChange = { followUpInput = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("針對未讀訊息追問 AI…", style = MaterialTheme.typography.bodySmall) },
+                            singleLine = true,
+                            shape = StreamlinedFieldShape
+                        )
+                        StreamlinedPrimaryButton(
+                            text = "提問",
+                            icon = Icons.Outlined.Send,
+                            onClick = {
+                                val q = followUpInput.trim()
+                                if (q.isNotEmpty()) {
+                                    followUpInput = ""
+                                    onAskFollowUp(q)
+                                }
+                            },
+                            enabled = followUpInput.isNotBlank() && !isGenerating,
+                            loading = isGenerating
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun copyText(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText("Wusper AI Report", text))
+    Toast.makeText(context, "已複製匯報內容", Toast.LENGTH_SHORT).show()
+}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Wusper 微信助手</string>
+    <string name="collector_service_label">Wusper 微信訊息收集器</string>
+</resources>
