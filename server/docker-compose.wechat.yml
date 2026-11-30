@@ -1,6 +1,6 @@
-# Headless Desktop WeChat (noVNC on 6080) + Webhook Forwarder Adapter (18788 -> 8788)
-# Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.wechat.yml up -d --build
+# Headless Desktop WeChat (noVNC bound to 127.0.0.1:6080 by default for security)
+# + Webhook Forwarder Adapter (18788 -> 8788)
+# To temporarily expose noVNC for QR login, set WECHAT_VNC_BIND=0.0.0.0 in .env, then remove it after login.
 
 services:
   wechat-desktop:
@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
     shm_size: "1g"
     ports:
-      - "${WECHAT_VNC_PORT:-6080}:5800"
+      - "${WECHAT_VNC_BIND:-127.0.0.1}:${WECHAT_VNC_PORT:-6080}:5800"
     environment:
       - USER_ID=0
       - GROUP_ID=0
